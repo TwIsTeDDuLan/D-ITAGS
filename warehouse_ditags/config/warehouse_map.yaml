@@ -1,0 +1,6 @@
+image: warehouse_map.pgm
+resolution: 0.20000
+origin: [ 0.000000, 0.000000, 0.000000 ]
+negate: 0
+occupied_thresh: 0.80
+free_thresh: 0.196

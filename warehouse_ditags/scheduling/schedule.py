@@ -1,0 +1,74 @@
+"""
+Task & Schedule Data Models for D-ITAGS.
+
+Defines the fundamental data structures representing:
+- `Task`: A warehouse operation with required trait vector Y_j*, duration d_j, poses, and precedence.
+- `Schedule`: An optimized temporal schedule sigma containing makespan C(sigma), start times, and routes.
+"""
+
+from dataclasses import dataclass, field
+from typing import List, Dict, Tuple, Optional
+import numpy as np
+
+
+@dataclass
+class Task:
+    """
+    Represents an atomic warehouse mission (e.g. stage pallet, guide AMR, store in rack).
+
+    Attributes:
+        id (str): Unique task identifier (e.g. 'task_stage_pallet_0').
+        name (str): Descriptive label.
+        duration (float): Base execution duration d_j in seconds.
+        desired_traits (List[float]): 8-element desired capability requirement vector Y_j*.
+        initial_pose (Tuple[float, float, float]): (x, y, yaw) starting location.
+        terminal_pose (Tuple[float, float, float]): (x, y, yaw) destination location.
+        mp_index (int): 0 for ground navigation, 1 for aerial surveillance.
+        assigned_robots (List[str]): Robot IDs allocated to execute this task.
+        scheduled_start_time (float): Optimized start timestamp s_j in seconds.
+        scheduled_end_time (float): s_j + duration in seconds.
+        is_completed (bool): True if task execution has finished.
+        is_in_progress (bool): True if assigned robots are currently executing this task.
+    """
+    id: str
+    name: str
+    duration: float
+    desired_traits: List[float]
+    initial_pose: Tuple[float, float, float]
+    terminal_pose: Tuple[float, float, float]
+    mp_index: int = 0
+    assigned_robots: List[str] = field(default_factory=list)
+    scheduled_start_time: float = 0.0
+    scheduled_end_time: float = 0.0
+    is_completed: bool = False
+    is_in_progress: bool = False
+
+    def get_desired_traits_vector(self) -> np.ndarray:
+        """
+        Returns Y_j* as a 1D NumPy array of shape (8,).
+
+        Returns:
+            np.ndarray: Desired trait requirement vector.
+        """
+        return np.array(self.desired_traits, dtype=np.float64)
+
+
+@dataclass
+class Schedule:
+    """
+    Complete temporal schedule sigma_N resulting from MILP or heuristic scheduling.
+
+    Attributes:
+        makespan (float): Schedule completion time C(sigma_N) = max_j(s_j + d_j).
+        task_start_times (Dict[str, float]): Map of task ID to start time s_j in seconds.
+        task_end_times (Dict[str, float]): Map of task ID to completion time in seconds.
+        robot_routes (Dict[str, List[str]]): Map of robot ID to chronologically ordered task list.
+        is_feasible (bool): True if all precedence and mutex constraints are satisfied.
+        solver_status (str): Optimization status ('OPTIMAL', 'TIME_LIMIT', or 'HEURISTIC').
+    """
+    makespan: float = 0.0
+    task_start_times: Dict[str, float] = field(default_factory=dict)
+    task_end_times: Dict[str, float] = field(default_factory=dict)
+    robot_routes: Dict[str, List[str]] = field(default_factory=dict)
+    is_feasible: bool = True
+    solver_status: str = "OPTIMAL"
