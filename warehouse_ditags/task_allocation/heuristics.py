@@ -55,6 +55,10 @@ def compute_apr(
         desired_norm = np.sum(np.abs(desired))
         total_desired_norm += desired_norm
 
+        # Completed tasks in dynamic scheduling contribute zero deficit
+        if getattr(task, "is_completed", False):
+            continue
+
         assigned_robots = assignment.get(task.id, [])
         a_vec = np.zeros(num_species, dtype=np.float64)
         for r_id in assigned_robots:

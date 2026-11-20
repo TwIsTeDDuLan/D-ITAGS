@@ -22,6 +22,7 @@ from warehouse_ditags.robots.fleet import Fleet
 from warehouse_ditags.task_allocation.allocation_node import AllocationNode
 from warehouse_ditags.task_allocation.allocation_graph import AllocationGraph
 from warehouse_ditags.task_allocation.heuristics import compute_apr, compute_nsq, compute_tetaq
+from warehouse_ditags.task_allocation.eligibility import is_robot_eligible_for_task
 
 
 class GreedyBestFirstSearch:
@@ -57,6 +58,13 @@ class GreedyBestFirstSearch:
         self.alpha = alpha
         self.max_iterations = max_iterations
         self.graph = AllocationGraph()
+        self.nodes_expanded: int = 0
+        self.candidates_evaluated: int = 0
+
+    def reset_stats(self) -> None:
+        """Resets search profiling metrics."""
+        self.nodes_expanded = 0
+        self.candidates_evaluated = 0
 
     def search(
         self,
@@ -106,6 +114,7 @@ class GreedyBestFirstSearch:
             self.graph.clear()
             self.graph.push_open(root)
         else:
+            self.graph.clear()
             self.graph.push_open(initial_node)
 
         best_complete_node: Optional[AllocationNode] = None
@@ -117,6 +126,7 @@ class GreedyBestFirstSearch:
             if curr_node is None:
                 break
 
+            self.nodes_expanded += 1
             self.graph.close_node(curr_node)
 
             # Check if this allocation is complete (all task desired traits satisfied)
@@ -133,6 +143,7 @@ class GreedyBestFirstSearch:
             # Generate child nodes by assigning candidate robots to this task
             candidate_robots = self._get_candidate_robots_for_task(under_allocated_task, curr_node.assignment)
             for r_id in candidate_robots:
+                self.candidates_evaluated += 1
                 new_assignment = copy.deepcopy(curr_node.assignment)
                 if r_id not in new_assignment[under_allocated_task.id]:
                     new_assignment[under_allocated_task.id].append(r_id)
@@ -151,7 +162,10 @@ class GreedyBestFirstSearch:
                         depth=curr_node.depth + 1,
                         parent=curr_node
                     )
-                    self.graph.push_open(child)
+                    if not new_sched.is_feasible:
+                        self.graph.prune_node(child)
+                    else:
+                        self.graph.push_open(child)
 
         return best_complete_node
 
@@ -166,6 +180,8 @@ class GreedyBestFirstSearch:
         num_species = len(species_index_map)
 
         for task in tasks:
+            if task.is_completed:
+                continue
             desired = task.get_desired_traits_vector()
             assigned_r = assignment.get(task.id, [])
 
@@ -186,44 +202,67 @@ class GreedyBestFirstSearch:
     def _get_candidate_robots_for_task(
         self,
         task: Task,
-        current_assignment: Dict[str, List[str]]
+        current_assignment: Dict[str, List[str]],
+        max_candidates_per_species: int = 4
     ) -> List[str]:
         """
-        Filters available robots to those capable of fulfilling the deficit for this task.
-
-        Pruning logic:
-        - Aerial traits (aerial layer, camera, nav beacon) -> Selects Drones.
-        - Ground traits (lift payload, lidar) -> Selects Forklifts or iw.hub AMRs.
-        - Narrow aisle tasks -> Excludes Forklifts (wide only).
+        Generates candidate robots for an under-allocated task according to:
+        1. Explicit physical capability constraints: x_{ij} = 0 when incapable.
+        2. Trait deficit reduction: Candidate MUST possess traits that reduce
+           the task's remaining deficit (d_j . q_r > 0).
+        3. Workload balancing: Prioritizes least-loaded robots to minimize makespan.
         """
-        desired = task.get_desired_traits_vector()
         currently_assigned = current_assignment.get(task.id, [])
-        candidates = []
 
-        # Check if drone is needed: traits 0 (is_aerial), 2 (camera), or 7 (nav signal)
-        needs_drone = (desired[0] > 0 or desired[2] > 0 or desired[7] > 0)
-        has_drone = any(self.fleet.robots[r].is_aerial for r in currently_assigned if r in self.fleet.robots)
+        # 1. Compute current trait deficit for this task
+        desired = task.get_desired_traits_vector()
+        species_index_map = self.fleet.get_species_index_map()
+        q_matrix = self.fleet.get_species_trait_matrix()
+        num_species = len(species_index_map)
 
-        if needs_drone and not has_drone:
-            for r_id, r in self.fleet.robots.items():
-                if r.is_aerial and r_id not in currently_assigned:
-                    candidates.append(r_id)
+        a_vec = np.zeros(num_species, dtype=np.float64)
+        for r_id in currently_assigned:
+            if r_id in self.fleet.robots:
+                spec_name = self.fleet.robots[r_id].species_name
+                if spec_name in species_index_map:
+                    a_vec[species_index_map[spec_name]] += 1.0
 
-        # Check if ground vehicle is needed: lift capacity (index 5) or lidar (index 4)
-        needs_ground = (desired[5] > 0 or desired[4] > 0)
-        has_ground = any(not self.fleet.robots[r].is_aerial for r in currently_assigned if r in self.fleet.robots)
+        available = a_vec @ q_matrix
+        deficit = np.maximum(desired - available, 0.0)
 
-        if needs_ground and not has_ground:
-            needs_narrow = (desired[6] > 0)
-            for r_id, r in self.fleet.robots.items():
-                if not r.is_aerial and r_id not in currently_assigned:
-                    if needs_narrow and r.species.traits[6] < 0.5:
-                        continue  # Skip wide-only forklift for narrow aisle task
-                    candidates.append(r_id)
+        # 2. Filter candidates that satisfy physical constraints AND reduce deficit
+        species_candidates: Dict[str, List[Tuple[float, str]]] = {}
 
-        if not candidates:
-            for r_id in self.fleet.robots:
-                if r_id not in currently_assigned:
-                    candidates.append(r_id)
+        for r_id, robot in self.fleet.robots.items():
+            if r_id in currently_assigned:
+                continue
+            # Hard capability check: x_{ij} = 0 if not eligible
+            if not is_robot_eligible_for_task(robot, task):
+                continue
 
-        return candidates
+            # Trait deficit reduction test: Robot must contribute to remaining deficit
+            robot_traits = robot.species.get_trait_vector()
+            if np.dot(deficit, robot_traits) <= 1e-4:
+                continue
+
+            # Workload calculation: number of tasks already assigned to this robot
+            workload = sum(1 for t_robots in current_assignment.values() if r_id in t_robots)
+
+            # Spatial distance heuristic to task initial pose
+            dx = robot.x - task.initial_pose[0]
+            dy = robot.y - task.initial_pose[1]
+            dist = (dx * dx + dy * dy) ** 0.5
+
+            # Priority metric: lower workload first, then closer distance
+            priority_score = workload * 1000.0 + dist
+            species_candidates.setdefault(robot.species_name, []).append((priority_score, r_id))
+
+        # 3. Select top candidates per species to bound branching factor
+        selected_candidates: List[str] = []
+        for spec_name, cand_list in species_candidates.items():
+            cand_list.sort(key=lambda item: item[0])
+            limit = 3 if spec_name == "drone" else max_candidates_per_species
+            for _, r_id in cand_list[:limit]:
+                selected_candidates.append(r_id)
+
+        return selected_candidates

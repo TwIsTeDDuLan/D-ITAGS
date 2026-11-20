@@ -27,6 +27,7 @@ from warehouse_ditags.scheduling.schedule import Task, Schedule
 from warehouse_ditags.robots.fleet import Fleet
 from warehouse_ditags.motion_planning.prm_planner import PRMPlanner
 from warehouse_ditags.motion_planning.travel_time import compute_prm_travel_time
+from warehouse_ditags.task_allocation.eligibility import is_robot_eligible_for_task
 
 
 class MILPScheduler:
@@ -60,6 +61,14 @@ class MILPScheduler:
         self.prm_planner = prm_planner
         self.time_limit_sec = time_limit_sec
         self.big_m = big_m
+        self.mip_gap = 1e-4
+        self.milp_calls: int = 0
+        self.total_solve_time: float = 0.0
+
+    def reset_stats(self) -> None:
+        """Resets performance profiling counters."""
+        self.milp_calls = 0
+        self.total_solve_time = 0.0
 
     def _get_travel_time(
         self,
@@ -127,6 +136,23 @@ class MILPScheduler:
 
         task_dict = {t.id: t for t in tasks}
 
+        # Hard physical capability constraint validation: x_{ij} = 0 if not eligible
+        for t_id, r_ids in allocation.items():
+            if t_id not in task_dict:
+                continue
+            task_obj = task_dict[t_id]
+            # Past completed tasks are already finished and not subject to post-disruption eligibility
+            if task_obj.is_completed:
+                continue
+            for r_id in r_ids:
+                if r_id in self.fleet.robots:
+                    robot_obj = self.fleet.robots[r_id]
+                    if not is_robot_eligible_for_task(robot_obj, task_obj):
+                        # Robot is physically incapable of executing this task (x_{ij} = 0 constraint violated)
+                        return Schedule(makespan=1e6, is_feasible=False, solver_status="INFEASIBLE_ELIGIBILITY")
+
+        self.milp_calls += 1
+
         if not HAS_GUROBI:
             return self._heuristic_fallback_schedule(tasks, precedence_constraints, allocation)
 
@@ -134,6 +160,7 @@ class MILPScheduler:
             model = gp.Model("D_ITAGS_Scheduler")
             model.setParam("OutputFlag", 0)
             model.setParam("TimeLimit", self.time_limit_sec)
+            model.setParam("MIPGap", self.mip_gap)
 
             # Decision variables:
             # C: makespan
@@ -204,7 +231,11 @@ class MILPScheduler:
                             name=f"seq_{t_j}_{t_i}_{r_id}"
                         )
 
+            import time as _pytime
+            _t_start = _pytime.time()
             model.optimize()
+            _t_elapsed = _pytime.time() - _t_start
+            self.total_solve_time += _t_elapsed
 
             if model.status in [GRB.OPTIMAL, GRB.TIME_LIMIT] and model.SolCount > 0:
                 start_times = {t.id: s_vars[t.id].X for t in tasks}

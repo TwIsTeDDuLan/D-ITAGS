@@ -1,0 +1,90 @@
+{
+  "experiment": "forklift_disruption",
+  "fleet": {
+    "drones": 4,
+    "forklifts": 10,
+    "iwhubs": 10
+  },
+  "disruption": {
+    "forklifts_disabled": 6,
+    "time": 30.0
+  },
+  "strategies": [
+    {
+      "name": "BASELINE (Full Fleet)",
+      "makespan": 68.05443669109385,
+      "apr": 0.0,
+      "nsq": 0.016551866000161838,
+      "tetaq": 0.011586306200113286,
+      "computation_time_sec": 90.92797708511353,
+      "num_reassignments": 0,
+      "active_robots": 18,
+      "idle_robots": 6,
+      "transport_forklifts": 8,
+      "transport_iwhubs": 0,
+      "stacking_forklifts": 8,
+      "stacking_iwhubs": 0,
+      "sorting_iwhubs": 8,
+      "sorting_forklifts": 0,
+      "eligibility_violations": 0,
+      "solver_status": "OPTIMAL"
+    },
+    {
+      "name": "TARGETED REPAIR",
+      "makespan": 108.18724885106036,
+      "apr": 0.0,
+      "nsq": 0.030375208334846696,
+      "tetaq": 0.021262645834392687,
+      "computation_time_sec": 105.62093234062195,
+      "num_reassignments": 18,
+      "active_robots": 12,
+      "idle_robots": 12,
+      "transport_forklifts": 4,
+      "transport_iwhubs": 2,
+      "stacking_forklifts": 4,
+      "stacking_iwhubs": 0,
+      "sorting_iwhubs": 8,
+      "sorting_forklifts": 0,
+      "eligibility_violations": 0,
+      "solver_status": "OPTIMAL"
+    },
+    {
+      "name": "FULL REPLANNING",
+      "makespan": 98.56511675428152,
+      "apr": 0.0,
+      "nsq": 0.02706096199115255,
+      "tetaq": 0.018942673393806782,
+      "computation_time_sec": 91.29520320892334,
+      "num_reassignments": 28,
+      "active_robots": 10,
+      "idle_robots": 8,
+      "transport_forklifts": 4,
+      "transport_iwhubs": 4,
+      "stacking_forklifts": 4,
+      "stacking_iwhubs": 0,
+      "sorting_iwhubs": 6,
+      "sorting_forklifts": 0,
+      "eligibility_violations": 0,
+      "solver_status": "OPTIMAL"
+    },
+    {
+      "name": "ADAPTIVE ROLE REALLOCATION",
+      "makespan": 94.004808060855,
+      "apr": 0.0,
+      "nsq": 0.025490209660869626,
+      "tetaq": 0.017843146762608737,
+      "computation_time_sec": 56.82067823410034,
+      "num_reassignments": 30,
+      "active_robots": 12,
+      "idle_robots": 6,
+      "transport_forklifts": 0,
+      "transport_iwhubs": 7,
+      "stacking_forklifts": 4,
+      "stacking_iwhubs": 0,
+      "sorting_iwhubs": 8,
+      "sorting_forklifts": 0,
+      "eligibility_violations": 0,
+      "solver_status": "OPTIMAL"
+    }
+  ]
+}

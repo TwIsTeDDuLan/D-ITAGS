@@ -29,6 +29,7 @@ class Task:
         scheduled_end_time (float): s_j + duration in seconds.
         is_completed (bool): True if task execution has finished.
         is_in_progress (bool): True if assigned robots are currently executing this task.
+        task_type (str): Operational role category ('transport', 'stacking', 'sorting').
     """
     id: str
     name: str
@@ -42,6 +43,7 @@ class Task:
     scheduled_end_time: float = 0.0
     is_completed: bool = False
     is_in_progress: bool = False
+    task_type: str = ""
 
     def get_desired_traits_vector(self) -> np.ndarray:
         """
