@@ -1,9 +1,9 @@
 # D-ITAGS Warehouse Multi-Robot Simulation
 
-A Python implementation of **D-ITAGS: Dynamic Incremental Task Allocation Graph Search** tailored for a warehouse logistics domain with a heterogeneous robot fleet (Drones, Forklifts, and iw.hubs).
+A Python implementation of **D-ITAGS: Dynamic Incremental Task Allocation Graph Search** tailored for an active warehouse logistics domain with a heterogeneous robot fleet (**Aerial Drones**, **Forklifts**, and **iw.hub AMRs**), extended with **Bottleneck-Aware Adaptive Role Reallocation**.
 
-This implementation mirrors the architecture, equations, and experiments from the paper:
-> *D-ITAGS: A Dynamic Interleaved Approach to Resilient Task Allocation, Scheduling, and Motion Planning*
+This implementation mirrors the architecture, mathematical equations, and targeted repair experiments from:
+> *D-ITAGS: A Dynamic Interleaved Approach to Resilient Task Allocation, Scheduling, and Motion Planning*  
 > (IEEE Robotics and Automation Letters / IROS, Neville et al.)
 
 ---
@@ -11,115 +11,86 @@ This implementation mirrors the architecture, equations, and experiments from th
 ## 1. Quick Start
 
 ### Python Environment & Dependencies
-Dependencies are already installed in `.venv` in the workspace root:
+Dependencies (NumPy, Matplotlib, Pillow, Pygame, Gurobi) are configured in `.venv` in the workspace root:
 ```bash
-# Activate existing virtual environment
 source .venv/bin/activate
-```
-
-If setting up on a new environment:
-```bash
-python3 -m venv --system-site-packages .venv
-source .venv/bin/activate
-pip install -r requirements.txt
 ```
 
 ---
 
-## 2. Running the Simulation
+## 2. Running the Simulation & Visual Suite
 
-### A. Real-Time Interactive Pygame Visualization
-Launches the 2D warehouse viewer with continuous SE2 navigation, drone camera FOV cones, dynamic pallet arrivals, and live HUD metrics (APR, NSQ, TETAQ, Makespan, Repairs):
+### A. Real-Time Interactive Pygame 2D Visualizer
+Launches the `1400x920` isotropic 1:1 metric warehouse viewer with yaw-oriented SE(2) robot kinematics, multi-bay storage racks, vertical pallet stacking pads, drone FOV cones, wireless coalition guidance beams, and a live side telemetry & bottleneck inspector:
 ```bash
 .venv/bin/python3 warehouse_ditags/main.py --gui
 ```
 
 **Interactive Keyboard Controls in GUI:**
-- `Space`: Pause / Resume
-- `D`: Trigger manual **Task Delay** event
-- `H`: Trigger **Increased Traits / Heavy Pallet (150kg)** event
-- `F`: Trigger **Agent Failure (Drone battery drop)** event
-- `N`: Trigger **New Agent (Spawn iw.hub AMR)** event
+- `Space`: Pause / Resume simulation
+- `+` / `-`: Increase / decrease simulation playback speed (`0.25x` to `8.0x`)
+- `K`: Trigger **Forklift Mechanical Failure** & execute **Bottleneck-Aware Adaptive Role Reallocation**
+- `F`: Trigger **Drone Low-Battery RTB** (`AGENT_FAILURE` + autonomous wireless pad charging)
+- `D`: Inject **Task Delay** (+10s aisle congestion)
+- `H`: Spawn **Urgent Heavy Pallet (150kg)** inbound mission
+- `N`: Spawn **New Agent** (new `iw.hub` AMR joins fleet)
+- `G`: Toggle **PRM Multi-Layer Roadmap Graph** overlay
+- `S`: Save high-resolution PNG snapshot to `warehouse_ditags/experiments/results/`
 - `Esc`: Exit simulation
 
-### B. Benchmark Experiment (Targeted Repair Speedup)
-Runs initial D-ITAGS GBFS search on the warehouse domain JSON, injects an `AGENT_FAILURE` event, executes targeted repair, benchmarks repair vs replanning time, and exports a schedule Gantt chart:
+### B. Coalition Benchmark Experiment (Targeted Repair Speedup + Spatial Map)
+Runs initial D-ITAGS GBFS search on the 3-phase coalition domain, injects a mid-mission `AGENT_FAILURE`, benchmarks targeted repair speedup, and exports both the publication Gantt chart and 2D spatial PRM trajectory map:
 ```bash
 .venv/bin/python3 warehouse_ditags/main.py --experiment
 ```
-*(Gantt chart output saved to `warehouse_ditags/experiments/results/gantt_chart.png`)*
 
-### C. Headless Simulation
-Runs fast headless simulation for testing or CI:
+### C. Forklift Disruption & Adaptive Role Reallocation Benchmarks
+Evaluates 24-robot and 28-robot multi-wave forklift breakdown scenarios across **Baseline**, **D-ITAGS Targeted Repair**, **Full Replanning**, and **Bottleneck-Aware Adaptive Role Reallocation**, exporting Gantt charts, 4-panel strategy comparison dashboards, and spatial route maps:
 ```bash
-.venv/bin/python3 warehouse_ditags/main.py --headless --steps 100
+.venv/bin/python3 warehouse_ditags/main.py --disruption-benchmark
 ```
 
-### D. Generate Synthetic Warehouse Problems
-Generates custom JSON scenarios with custom fleet sizes:
+### D. Offscreen Animated Simulation Replay & Storyboard
+Renders a headless offscreen continuous SE(2) simulation session through multi-wave arrivals, forklift failures, adaptive `iw.hub` role shifting, and drone wireless charging, saving `warehouse_simulation_demo.gif` and `warehouse_simulation_storyboard.png`:
 ```bash
-.venv/bin/python3 warehouse_ditags/main.py --generate
+.venv/bin/python3 warehouse_ditags/main.py --record-demo
+```
+
+### E. Fast Headless Continuous Simulation
+```bash
+.venv/bin/python3 warehouse_ditags/main.py --headless --steps 150
 ```
 
 ---
 
-## 3. Robot Fleet Traits & Specifications
+## 3. Heterogeneous Fleet Capability & Trait Matrix
 
-| Trait Index | Trait Name | Drone | Forklift | iw.hub AMR |
-|:---:|:---|:---:|:---:|:---:|
-| 0 | `is_aerial` | 1 | 0 | 0 |
-| 1 | `max_velocity` | 3.0 m/s | 1.5 m/s | 2.2 m/s |
-| 2 | `camera_fidelity` | 20 MP | 0 | 0 |
-| 3 | `battery_capacity`| 100 % | 0 | 0 |
-| 4 | `lidar_2d_range` | 0 m | 8.0 m | 8.0 m |
-| 5 | `lift_capacity` | 0 kg | 500 kg | 1,000 kg |
-| 6 | `narrow_aisle_capable` | 0 | 0 | 1 |
-| 7 | `drone_nav_signal` | 1 | 0 | 0 |
+| Trait Index | Trait Identifier | Drone | Forklift | iw.hub AMR | Operational Role |
+|:---:|:---|:---:|:---:|:---:|:---|
+| 0 | `is_aerial` | 1.0 | 0.0 | 0.0 | Aerial navigation layer (clears ground racks) |
+| 1 | `max_velocity` | 3.0 m/s | 1.5 m/s | 2.2 m/s | Nominal kinematic cruising velocity |
+| 2 | `camera_fidelity` | 20.0 MP | 0.0 | 0.0 | Overhead HD pallet stacking inspection |
+| 3 | `battery_capacity` | 100.0 % | 0.0 | 0.0 | Onboard battery (RTB wireless charge <= 20%) |
+| 4 | `heavy_transport` | 0.0 | 1.0 | 1.0 | Cross-warehouse pallet transport (>= 100 kg) |
+| 5 | `vertical_pallet_stacking` | 0.0 | 1.0 | 0.0 | Forklift-exclusive hydraulic vertical stacking |
+| 6 | `narrow_aisle_capable` | 0.0 | 0.0 | 1.0 | Compact chassis (< 0.8 m) for Narrow Aisles A–D |
+| 7 | `drone_nav_signal` | 1.0 | 0.0 | 0.0 | Aerial guidance beacon broadcast |
 
 ---
 
-## 4. Architecture & Key Modules
+## 4. Module Directory
 
 ```
 warehouse_ditags/
-├── config/
-│   ├── warehouse_domain.json       # Problem JSON matching repo schema
-│   ├── warehouse_map.pgm / .yaml   # Ground occupancy grid (narrow aisles, dividers)
-│   └── warehouse_map_aerial.pgm    # Aerial occupancy grid (open airspace)
-├── environment/
-│   ├── zone.py                     # SE2 zones (Receiving, Staging, Aisles A-D, Delivery, Charging)
-│   ├── pallet.py                   # Pallet (R/G/B, 100kg/150kg) & StagingSlot stacks
-│   └── warehouse_map.py            # Continuous collision checking and bounds
-├── robots/
-│   ├── species.py                  # 8-dimensional trait vectors
-│   ├── drone_state.py              # Battery drain (3%/min) & charging (30%/min)
-│   ├── robot.py                    # SE2 kinematics, motion stepping, state machine
-│   └── fleet.py                    # Fleet manager (scalable JSON loading)
-├── motion_planning/
-│   ├── path_cache.py               # Quantized SE2 memoization cache
-│   ├── prm_planner.py              # Probabilistic Roadmap with A* & smoothing
-│   └── travel_time.py              # Euclidean lower bound & PRM exact travel times
-├── scheduling/
-│   ├── schedule.py                 # Task & Schedule dataclasses
-│   ├── bounds.py                   # C_LB and C_UB (D-ITAGS Eq. 5)
-│   └── milp_scheduler.py           # gurobipy MILP makespan solver (D-ITAGS Eq. 4)
-├── task_allocation/
-│   ├── allocation_node.py          # Search node (A_N, sigma_N, apr, nsq, tetaq)
-│   ├── heuristics.py               # APR (Eq. 1), NSQ (Eq. 2), TETAQ (Eq. 3)
-│   ├── allocation_graph.py         # Open, Closed, and Pruned sets
-│   └── greedy_best_first.py        # GBFS search loop
-├── targeted_repair/
-│   ├── event.py                    # 6 event types (Delay, Failure, Degraded, etc.)
-│   └── repair_module.py            # Targeted repair logic (Section V & Fig. 2)
-├── simulation/
-│   ├── pallet_stream.py            # Dynamic stream (random color, rare heavy pallet)
-│   ├── event_generator.py          # Monitors conditions and fires repair events
-│   └── simulator.py                # Main real-time simulation engine
-├── visualization/
-│   ├── warehouse_renderer.py       # Pygame 2D interactive UI and live HUD
-│   └── stats_plotter.py            # Publication Gantt charts (matplotlib)
-├── experiments/
-│   ├── problem_generator.py        # Generates synthetic JSON scenarios
-│   └── ditags_problem_alt.py       # Experiment benchmark runner
+├── config/                         # Domain JSON & ROS PGM/YAML occupancy grids
+├── environment/                    # Continuous SE(2) WarehouseMap, Zones, Pallets & StagingSlots
+├── robots/                         # Species capability traits, Robot kinematics, DroneBatteryState, Fleet
+├── motion_planning/                # Zero-copy multi-layer PRMPlanner, PathCache & travel time queries
+├── scheduling/                     # Task/Schedule models, Eq. (5) bounds & causal Gurobi MILPScheduler
+├── task_allocation/                # AllocationNode, Eq. (1)-(3) heuristics, x_ij=0 eligibility & GBFS
+├── targeted_repair/                # D-ITAGS Section V TargetedRepairModule & closed-form role reallocation
+├── simulation/                     # Atomic coalition WarehouseSimulator, PalletArrivalStream & EventGenerator
+├── visualization/                  # Pygame WarehouseRenderer, Matplotlib stats_plotter & simulation_recorder
+├── experiments/                    # Coalition & multi-wave forklift disruption benchmark runners
 └── main.py                         # Unified CLI entry point
 ```

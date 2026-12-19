@@ -180,7 +180,7 @@ class GreedyBestFirstSearch:
         num_species = len(species_index_map)
 
         for task in tasks:
-            if task.is_completed:
+            if task.is_completed or getattr(task, "locked_start_time", None) is not None:
                 continue
             desired = task.get_desired_traits_vector()
             assigned_r = assignment.get(task.id, [])

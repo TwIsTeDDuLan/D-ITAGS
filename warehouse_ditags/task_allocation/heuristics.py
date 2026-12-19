@@ -55,8 +55,8 @@ def compute_apr(
         desired_norm = np.sum(np.abs(desired))
         total_desired_norm += desired_norm
 
-        # Completed tasks in dynamic scheduling contribute zero deficit
-        if getattr(task, "is_completed", False):
+        # Completed or locked in-progress tasks in dynamic scheduling contribute zero deficit
+        if getattr(task, "is_completed", False) or getattr(task, "locked_start_time", None) is not None:
             continue
 
         assigned_robots = assignment.get(task.id, [])

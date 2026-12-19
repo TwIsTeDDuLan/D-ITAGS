@@ -38,18 +38,20 @@ def compute_prm_travel_time(
     prm_planner: PRMPlanner,
     start_pose: Tuple[float, float, float],
     goal_pose: Tuple[float, float, float],
-    species: Species
+    species: Species,
+    speed_override: Optional[float] = None
 ) -> Tuple[float, float]:
     """
     Computes exact collision-free travel time and path length using the PRM roadmap.
 
-    tau = L_PRM / v_species
+    tau = L_PRM / v_effective
 
     Args:
         prm_planner: PRMPlanner instance holding precomputed roadmaps.
         start_pose: (x, y, yaw) initial configuration.
         goal_pose: (x, y, yaw) target configuration.
-        species: Robot species definition determining aerial vs ground layer and speed.
+        species: Robot species definition determining aerial vs ground layer and nominal speed.
+        speed_override: Optional per-robot effective speed (accounts for degradation).
 
     Returns:
         Tuple[float, float]: (travel_time_seconds, path_distance_meters).
@@ -64,5 +66,6 @@ def compute_prm_travel_time(
         is_aerial=is_aerial,
         narrow_capable=narrow_capable
     )
-    travel_time = path_len / max(species.speed, 0.1)
+    eff_speed = speed_override if speed_override is not None else species.speed
+    travel_time = path_len / max(eff_speed, 0.1)
     return travel_time, path_len

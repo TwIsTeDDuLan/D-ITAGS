@@ -31,12 +31,29 @@ def is_robot_eligible_for_task(robot: Robot, task: Task) -> bool:
         bool: True if physically capable (x_{ij} in {0, 1}), False if strictly forbidden (x_{ij} = 0).
     """
     # 1. Robot health and operational status check
-    # Disabled or depleted battery robots are physically incapable of undertaking tasks
-    if robot.state in (RobotState.LOW_BATTERY, RobotState.CHARGING):
+    # Disabled, failed, or depleted battery robots are physically incapable of undertaking tasks
+    if robot.state in (RobotState.LOW_BATTERY, RobotState.CHARGING, RobotState.FAILED):
         return False
 
     species = robot.species
-    capabilities = getattr(species, "capabilities", {})
+    raw_capabilities = getattr(species, "capabilities", None) or {}
+    traits = species.traits
+
+    # Infer physical capabilities from species traits if explicit capability dict was omitted
+    if raw_capabilities:
+        capabilities = raw_capabilities
+    else:
+        is_aerial = len(traits) >= 1 and traits[0] > 0.5
+        narrow_ok = len(traits) >= 7 and traits[6] > 0.5
+        heavy_ok = (not is_aerial) and len(traits) >= 5 and traits[4] > 0.5
+        # Only non-narrow-aisle ground forklifts possess hydraulic vertical stacking masts
+        stack_ok = (not is_aerial) and (not narrow_ok) and len(traits) >= 6 and traits[5] > 0.5
+        capabilities = {
+            "heavy_transport": heavy_ok,
+            "narrow_aisle_navigation": is_aerial or narrow_ok,
+            "vertical_pallet_stacking": stack_ok,
+            "sorting": (not is_aerial) and narrow_ok,
+        }
 
     task_type = getattr(task, "task_type", "").lower()
     desired = task.desired_traits

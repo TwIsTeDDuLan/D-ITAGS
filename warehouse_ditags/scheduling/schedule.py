@@ -3,7 +3,8 @@ Task & Schedule Data Models for D-ITAGS.
 
 Defines the fundamental data structures representing:
 - `Task`: A warehouse operation with required trait vector Y_j*, duration d_j, poses, and precedence.
-- `Schedule`: An optimized temporal schedule sigma containing makespan C(sigma), start times, and routes.
+- `Schedule`: An optimized temporal schedule sigma containing makespan C(sigma), start times,
+  transit durations, and robot execution routes.
 """
 
 from dataclasses import dataclass, field
@@ -14,10 +15,10 @@ import numpy as np
 @dataclass
 class Task:
     """
-    Represents an atomic warehouse mission (e.g. stage pallet, guide AMR, store in rack).
+    Represents an atomic warehouse mission (e.g. transport pallet, stack pallet, sort into rack).
 
     Attributes:
-        id (str): Unique task identifier (e.g. 'task_stage_pallet_0').
+        id (str): Unique task identifier (e.g. 'transport_pallet_0').
         name (str): Descriptive label.
         duration (float): Base execution duration d_j in seconds.
         desired_traits (List[float]): 8-element desired capability requirement vector Y_j*.
@@ -30,6 +31,9 @@ class Task:
         is_completed (bool): True if task execution has finished.
         is_in_progress (bool): True if assigned robots are currently executing this task.
         task_type (str): Operational role category ('transport', 'stacking', 'sorting').
+        release_time (float): Earliest allowable start timestamp (e.g. arrival or disruption time).
+        locked_start_time (Optional[float]): Fixed historical/active start time preserved during dynamic repair.
+        pallet_id (Optional[str]): Linked physical Pallet ID in simulation.
     """
     id: str
     name: str
@@ -44,6 +48,9 @@ class Task:
     is_completed: bool = False
     is_in_progress: bool = False
     task_type: str = ""
+    release_time: float = 0.0
+    locked_start_time: Optional[float] = None
+    pallet_id: Optional[str] = None
 
     def get_desired_traits_vector(self) -> np.ndarray:
         """
@@ -65,6 +72,7 @@ class Schedule:
         task_start_times (Dict[str, float]): Map of task ID to start time s_j in seconds.
         task_end_times (Dict[str, float]): Map of task ID to completion time in seconds.
         robot_routes (Dict[str, List[str]]): Map of robot ID to chronologically ordered task list.
+        task_transit_times (Dict[str, Dict[str, float]]): Map of robot_id -> {task_id: transit_sec}.
         is_feasible (bool): True if all precedence and mutex constraints are satisfied.
         solver_status (str): Optimization status ('OPTIMAL', 'TIME_LIMIT', or 'HEURISTIC').
     """
@@ -72,5 +80,6 @@ class Schedule:
     task_start_times: Dict[str, float] = field(default_factory=dict)
     task_end_times: Dict[str, float] = field(default_factory=dict)
     robot_routes: Dict[str, List[str]] = field(default_factory=dict)
+    task_transit_times: Dict[str, Dict[str, float]] = field(default_factory=dict)
     is_feasible: bool = True
     solver_status: str = "OPTIMAL"

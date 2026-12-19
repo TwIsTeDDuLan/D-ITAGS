@@ -1,5 +1,5 @@
 {
-  "domain_name": "warehouse_ditags",
+  "domain_name": "warehouse_ditags_coalition",
   "map_file": "warehouse_map.pgm",
   "aerial_map_file": "warehouse_map_aerial.pgm",
   "motion_planners": [
@@ -22,88 +22,145 @@
       "traits": [1.0, 3.0, 20.0, 100.0, 0.0, 0.0, 0.0, 1.0],
       "bounding_radius": 0.4,
       "speed": 3.0,
-      "mp_index": 1
+      "mp_index": 1,
+      "payload_capacity": 0.0,
+      "capabilities": {
+        "heavy_transport": false,
+        "narrow_aisle_navigation": true,
+        "vertical_pallet_stacking": false,
+        "sorting": false
+      }
     },
     {
       "name": "forklift",
-      "traits": [0.0, 1.5, 0.0, 0.0, 8.0, 500.0, 0.0, 0.0],
+      "traits": [0.0, 1.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
       "bounding_radius": 0.9,
       "speed": 1.5,
-      "mp_index": 0
+      "mp_index": 0,
+      "payload_capacity": 500.0,
+      "capabilities": {
+        "heavy_transport": true,
+        "narrow_aisle_navigation": false,
+        "vertical_pallet_stacking": true,
+        "sorting": false
+      }
     },
     {
       "name": "iwhub",
-      "traits": [0.0, 2.2, 0.0, 0.0, 8.0, 1000.0, 1.0, 0.0],
+      "traits": [0.0, 2.2, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0],
       "bounding_radius": 0.6,
       "speed": 2.2,
-      "mp_index": 0
+      "mp_index": 0,
+      "payload_capacity": 1000.0,
+      "capabilities": {
+        "heavy_transport": true,
+        "narrow_aisle_navigation": true,
+        "vertical_pallet_stacking": false,
+        "sorting": true
+      }
     }
   ],
   "robots": [
-    {"name": "drone_0", "species": "drone", "initial_pose": [42.0, 5.0, 0.0]},
-    {"name": "drone_1", "species": "drone", "initial_pose": [46.0, 5.0, 0.0]},
-    {"name": "forklift_0", "species": "forklift", "initial_pose": [18.0, 36.0, 0.0]},
-    {"name": "forklift_1", "species": "forklift", "initial_pose": [22.0, 36.0, 0.0]},
-    {"name": "forklift_2", "species": "forklift", "initial_pose": [26.0, 36.0, 0.0]},
-    {"name": "iwhub_0", "species": "iwhub", "initial_pose": [8.0, 10.0, 0.0]},
-    {"name": "iwhub_1", "species": "iwhub", "initial_pose": [13.0, 10.0, 0.0]},
-    {"name": "iwhub_2", "species": "iwhub", "initial_pose": [18.0, 10.0, 0.0]},
-    {"name": "iwhub_3", "species": "iwhub", "initial_pose": [23.0, 10.0, 0.0]}
+    {"name": "drone_0", "species": "drone", "initial_pose": [42.0, 5.5, 0.0]},
+    {"name": "drone_1", "species": "drone", "initial_pose": [48.0, 5.5, 0.0]},
+    {"name": "forklift_0", "species": "forklift", "initial_pose": [14.0, 36.0, 0.0]},
+    {"name": "forklift_1", "species": "forklift", "initial_pose": [18.0, 36.0, 0.0]},
+    {"name": "forklift_2", "species": "forklift", "initial_pose": [22.0, 36.0, 0.0]},
+    {"name": "iwhub_0", "species": "iwhub", "initial_pose": [8.0, 9.0, 0.0]},
+    {"name": "iwhub_1", "species": "iwhub", "initial_pose": [14.0, 9.0, 0.0]},
+    {"name": "iwhub_2", "species": "iwhub", "initial_pose": [20.0, 9.0, 0.0]},
+    {"name": "iwhub_3", "species": "iwhub", "initial_pose": [26.0, 9.0, 0.0]}
   ],
   "tasks": [
     {
-      "name": "task_stage_pallet_1",
+      "name": "transport_pallet_1",
+      "task_type": "transport",
       "duration": 12.0,
-      "desired_traits": [1.0, 1.5, 20.0, 0.0, 8.0, 100.0, 0.0, 1.0],
-      "initial_configuration": {"x": 8.0, "y": 42.0, "yaw": 0.0},
+      "desired_traits": [0.0, 1.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+      "initial_configuration": {"x": 8.0, "y": 43.0, "yaw": 0.0},
+      "terminal_configuration": {"x": 24.5, "y": 40.0, "yaw": 0.0},
+      "mp_index": 0
+    },
+    {
+      "name": "stack_pallet_1",
+      "task_type": "stacking",
+      "duration": 14.0,
+      "desired_traits": [1.0, 1.5, 20.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "initial_configuration": {"x": 24.5, "y": 40.0, "yaw": 0.0},
       "terminal_configuration": {"x": 26.0, "y": 40.0, "yaw": 0.0},
       "mp_index": 0
     },
     {
-      "name": "task_store_pallet_1",
-      "duration": 18.0,
-      "desired_traits": [1.0, 2.0, 20.0, 0.0, 8.0, 100.0, 1.0, 1.0],
+      "name": "sort_pallet_1",
+      "task_type": "sorting",
+      "duration": 16.0,
+      "desired_traits": [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
       "initial_configuration": {"x": 26.0, "y": 40.0, "yaw": 0.0},
-      "terminal_configuration": {"x": 30.0, "y": 28.0, "yaw": 0.0},
+      "terminal_configuration": {"x": 28.0, "y": 27.75, "yaw": 0.0},
       "mp_index": 0
     },
     {
-      "name": "task_stage_pallet_2",
+      "name": "transport_pallet_2",
+      "task_type": "transport",
       "duration": 12.0,
-      "desired_traits": [1.0, 1.5, 20.0, 0.0, 8.0, 100.0, 0.0, 1.0],
+      "desired_traits": [0.0, 1.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
       "initial_configuration": {"x": 12.0, "y": 44.0, "yaw": 0.0},
+      "terminal_configuration": {"x": 32.5, "y": 40.0, "yaw": 0.0},
+      "mp_index": 0
+    },
+    {
+      "name": "stack_pallet_2",
+      "task_type": "stacking",
+      "duration": 14.0,
+      "desired_traits": [1.0, 1.5, 20.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "initial_configuration": {"x": 32.5, "y": 40.0, "yaw": 0.0},
       "terminal_configuration": {"x": 34.0, "y": 40.0, "yaw": 0.0},
       "mp_index": 0
     },
     {
-      "name": "task_store_pallet_2",
-      "duration": 18.0,
-      "desired_traits": [1.0, 2.0, 20.0, 0.0, 8.0, 100.0, 1.0, 1.0],
+      "name": "sort_pallet_2",
+      "task_type": "sorting",
+      "duration": 16.0,
+      "desired_traits": [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
       "initial_configuration": {"x": 34.0, "y": 40.0, "yaw": 0.0},
-      "terminal_configuration": {"x": 20.0, "y": 23.5, "yaw": 0.0},
+      "terminal_configuration": {"x": 22.0, "y": 23.25, "yaw": 0.0},
       "mp_index": 0
     },
     {
-      "name": "task_stage_pallet_3",
+      "name": "transport_pallet_3",
+      "task_type": "transport",
       "duration": 12.0,
-      "desired_traits": [1.0, 1.5, 20.0, 0.0, 8.0, 100.0, 0.0, 1.0],
-      "initial_configuration": {"x": 16.0, "y": 42.0, "yaw": 0.0},
+      "desired_traits": [0.0, 1.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+      "initial_configuration": {"x": 16.0, "y": 43.0, "yaw": 0.0},
+      "terminal_configuration": {"x": 40.5, "y": 40.0, "yaw": 0.0},
+      "mp_index": 0
+    },
+    {
+      "name": "stack_pallet_3",
+      "task_type": "stacking",
+      "duration": 14.0,
+      "desired_traits": [1.0, 1.5, 20.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+      "initial_configuration": {"x": 40.5, "y": 40.0, "yaw": 0.0},
       "terminal_configuration": {"x": 42.0, "y": 40.0, "yaw": 0.0},
       "mp_index": 0
     },
     {
-      "name": "task_store_pallet_3",
-      "duration": 18.0,
-      "desired_traits": [1.0, 2.0, 20.0, 0.0, 8.0, 100.0, 1.0, 1.0],
+      "name": "sort_pallet_3",
+      "task_type": "sorting",
+      "duration": 16.0,
+      "desired_traits": [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
       "initial_configuration": {"x": 42.0, "y": 40.0, "yaw": 0.0},
-      "terminal_configuration": {"x": 45.0, "y": 19.0, "yaw": 0.0},
+      "terminal_configuration": {"x": 38.0, "y": 18.75, "yaw": 0.0},
       "mp_index": 0
     }
   ],
   "precedence_constraints": [
-    ["task_stage_pallet_1", "task_store_pallet_1"],
-    ["task_stage_pallet_2", "task_store_pallet_2"],
-    ["task_stage_pallet_3", "task_store_pallet_3"]
+    ["transport_pallet_1", "stack_pallet_1"],
+    ["stack_pallet_1", "sort_pallet_1"],
+    ["transport_pallet_2", "stack_pallet_2"],
+    ["stack_pallet_2", "sort_pallet_2"],
+    ["transport_pallet_3", "stack_pallet_3"],
+    ["stack_pallet_3", "sort_pallet_3"]
   ],
   "itags_parameters": {
     "alpha": 0.3,

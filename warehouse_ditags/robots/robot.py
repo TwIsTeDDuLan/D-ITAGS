@@ -24,6 +24,7 @@ class RobotState(Enum):
     GUIDING = "guiding"              # Drone hovering and broadcasting navigation beacon
     CHARGING = "charging"            # Docked on wireless charging pad
     LOW_BATTERY = "low_battery"      # Emergency depleted, unable to take tasks until charged
+    FAILED = "failed"                # Mechanical/hardware breakdown, offline until serviced
 
 
 @dataclass
@@ -59,11 +60,15 @@ class Robot:
     drone_battery: Optional[DroneBatteryState] = None
     carrying_pallet_id: Optional[str] = None
     partner_robot_id: Optional[str] = None
+    speed_multiplier: float = 1.0
+    trail: List[Tuple[float, float]] = field(default_factory=list)
+    max_trail_length: int = 55
 
     def __post_init__(self) -> None:
         """Initializes drone battery state if the robot has the aerial trait."""
         if self.species.traits[0] > 0.5:  # is_aerial
             self.drone_battery = DroneBatteryState()
+        self.trail.append((self.x, self.y))
 
     @property
     def is_aerial(self) -> bool:
@@ -71,9 +76,14 @@ class Robot:
         return self.species.traits[0] > 0.5
 
     @property
+    def is_operational(self) -> bool:
+        """Returns True if robot is healthy and able to accept task allocations."""
+        return self.state not in (RobotState.FAILED, RobotState.LOW_BATTERY, RobotState.CHARGING)
+
+    @property
     def speed(self) -> float:
-        """Returns nominal linear speed in m/s."""
-        return self.species.speed
+        """Returns effective linear speed in m/s accounting for per-robot degradation."""
+        return self.species.speed * self.speed_multiplier
 
     @property
     def bounding_radius(self) -> float:
@@ -104,9 +114,16 @@ class Robot:
         Returns:
             bool: True if destination has been reached (path completed or empty), False if moving.
         """
+        if self.state == RobotState.FAILED:
+            return False
+
         if not self.current_path or self.path_index >= len(self.current_path):
             if self.state == RobotState.MOVING:
                 self.state = RobotState.IDLE
+            if self.is_aerial and self.drone_battery is not None:
+                is_charging = (self.state == RobotState.CHARGING)
+                is_flying = (self.state == RobotState.GUIDING)
+                self.drone_battery.update(dt, is_flying=is_flying, is_charging=is_charging)
             return True
 
         target_x, target_y, target_yaw = self.current_path[self.path_index]
@@ -118,7 +135,11 @@ class Robot:
         if dist <= step_dist or dist < 1e-4:
             self.x = target_x
             self.y = target_y
-            self.yaw = target_yaw
+            if dist >= 1e-4:
+                self.yaw = math.atan2(dy, dx)
+            else:
+                self.yaw = target_yaw
+            self._record_trail()
             self.path_index += 1
             if self.path_index >= len(self.current_path):
                 self.current_path = []
@@ -130,11 +151,19 @@ class Robot:
             self.x += (dx / dist) * step_dist
             self.y += (dy / dist) * step_dist
             self.yaw = math.atan2(dy, dx)
+            self._record_trail()
 
         # Update drone battery if applicable
         if self.is_aerial and self.drone_battery is not None:
             is_charging = (self.state == RobotState.CHARGING)
-            is_flying = (self.state in [RobotState.MOVING, RobotState.GUIDING])
+            is_flying = (self.state in [RobotState.MOVING, RobotState.GUIDING] or bool(self.current_path))
             self.drone_battery.update(dt, is_flying=is_flying, is_charging=is_charging)
 
         return False
+
+    def _record_trail(self) -> None:
+        """Appends current position to breadcrumb trail when moved sufficiently."""
+        if not self.trail or math.hypot(self.x - self.trail[-1][0], self.y - self.trail[-1][1]) >= 0.35:
+            self.trail.append((self.x, self.y))
+            if len(self.trail) > self.max_trail_length:
+                self.trail.pop(0)

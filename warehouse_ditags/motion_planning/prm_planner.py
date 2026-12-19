@@ -7,7 +7,7 @@ Mirrors the OMPL PRM motion planning pipeline from the original D-ITAGS reposito
    - `aerial`: Drone layer (ignores shelf partitions, radius 0.4m)
    - `ground_narrow`: iw.hub AMR layer (navigates narrow aisles, radius 0.6m)
    - `ground_wide`: Forklift layer (restricted to wide aisles, radius 0.9m)
-3. Performs A* shortest-path search over the roadmap.
+3. Performs zero-copy A* shortest-path search over the roadmap.
 4. Smooths trajectories using greedy shortcut raycasting.
 5. Memoizes paths via PathCache for fast lookup.
 """
@@ -16,7 +16,7 @@ import math
 import random
 import heapq
 import numpy as np
-from typing import List, Tuple, Dict, Optional, Set
+from typing import List, Tuple, Dict, Optional
 from warehouse_ditags.environment.warehouse_map import WarehouseMap
 from warehouse_ditags.motion_planning.path_cache import PathCache
 
@@ -27,22 +27,24 @@ class PRMPlanner:
 
     Attributes:
         map (WarehouseMap): Collision checking and occupancy environment.
-        num_samples (int): Roadmap sample budget (default 400).
-        connection_radius (float): Maximum Euclidean distance for connecting roadmap vertices (6.0m).
-        k_neighbors (int): Maximum k-nearest neighbors evaluated during graph assembly (10).
+        num_samples (int): Roadmap sample budget (default 450).
+        connection_radius (float): Maximum Euclidean distance for connecting roadmap vertices (6.5m).
+        k_neighbors (int): Maximum k-nearest neighbors evaluated during graph assembly (12).
         step_size (float): Continuous collision checking resolution along edges in meters (0.2m).
         path_cache (PathCache): Quantized path memoization buffer.
         nodes (Dict[str, List[Tuple[float, float]]]): Map of layer key to vertex coordinates.
+        coords_np (Dict[str, np.ndarray]): Precomputed NumPy vertex arrays per layer.
         adj (Dict[str, Dict[int, List[Tuple[int, float]]]]): Adjacency list storing (neighbor_id, edge_length).
     """
 
     def __init__(
         self,
         warehouse_map: WarehouseMap,
-        num_samples: int = 400,
-        connection_radius: float = 6.0,
-        k_neighbors: int = 10,
-        step_size: float = 0.2
+        num_samples: int = 450,
+        connection_radius: float = 6.5,
+        k_neighbors: int = 12,
+        step_size: float = 0.2,
+        seed: int = 42
     ):
         """
         Initializes PRMPlanner and precomputes multi-layer roadmaps.
@@ -53,15 +55,18 @@ class PRMPlanner:
             connection_radius: Edge connection threshold in meters.
             k_neighbors: Nearest neighbor count.
             step_size: Edge discretization step in meters.
+            seed: Deterministic RNG seed for reproducible roadmaps.
         """
         self.map = warehouse_map
         self.num_samples = num_samples
         self.connection_radius = connection_radius
         self.k_neighbors = k_neighbors
         self.step_size = step_size
+        self.seed = seed
         self.path_cache = PathCache()
 
         self.nodes: Dict[str, List[Tuple[float, float]]] = {}
+        self.coords_np: Dict[str, np.ndarray] = {}
         self.adj: Dict[str, Dict[int, List[Tuple[int, float]]]] = {}
 
         self._build_roadmaps()
@@ -75,41 +80,54 @@ class PRMPlanner:
     def _sample_valid_points(self, is_aerial: bool, narrow_capable: bool) -> List[Tuple[float, float]]:
         """
         Populates candidate vertices combining deterministic warehouse topological anchors
-        with random uniform rejection sampling.
+        with seeded uniform rejection sampling.
         """
+        rng = random.Random(self.seed + (1 if is_aerial else (2 if narrow_capable else 3)))
         points: List[Tuple[float, float]] = []
         radius = 0.4 if is_aerial else (0.6 if narrow_capable else 0.9)
 
-        # 1. Deterministic anchor nodes at critical structural bottlenecks
-        anchors = [
-            # Receiving area
-            (5.0, 40.0), (10.0, 40.0), (15.0, 40.0),
-            # Staging area
-            (25.0, 40.0), (33.0, 40.0), (41.0, 40.0), (49.0, 40.0), (55.0, 40.0),
-            # Doorways between Staging and Aisles
-            (5.0, 31.0), (20.0, 31.0), (38.0, 31.0), (55.0, 31.0),
-            # Narrow Aisle corridors
-            (5.0, 28.0), (15.0, 28.0), (30.0, 28.0), (45.0, 28.0), (55.0, 28.0),
-            (5.0, 23.5), (15.0, 23.5), (30.0, 23.5), (45.0, 23.5), (55.0, 23.5),
-            (5.0, 19.0), (15.0, 19.0), (30.0, 19.0), (45.0, 19.0), (55.0, 19.0),
-            (5.0, 14.5), (15.0, 14.5), (30.0, 14.5), (45.0, 14.5), (55.0, 14.5),
-            # Bottom hallway / Delivery
-            (5.0, 6.0), (15.0, 6.0), (25.0, 6.0), (35.0, 6.0),
-            # Charging pad
-            (42.0, 6.0), (48.0, 6.0), (54.0, 6.0)
+        # 1. Deterministic anchor nodes at critical structural bottlenecks, doorways, and aisles
+        anchors: List[Tuple[float, float]] = [
+            # Receiving dock & staging transfer lanes
+            (5.0, 44.0), (10.0, 44.0), (15.0, 44.0), (19.0, 44.0),
+            (5.0, 38.0), (10.0, 38.0), (16.0, 38.0), (20.0, 38.0),
+            (5.0, 34.0), (12.0, 34.0), (19.0, 34.0),
+            # Staging area & slot approaches
+            (24.0, 44.0), (30.0, 44.0), (36.0, 44.0), (42.0, 44.0), (48.0, 44.0), (55.0, 44.0),
+            (26.0, 40.0), (30.0, 40.0), (34.0, 40.0), (38.0, 40.0), (42.0, 40.0), (50.0, 40.0), (55.0, 40.0),
+            (24.0, 35.0), (30.0, 35.0), (36.0, 35.0), (42.0, 35.0), (48.0, 35.0), (55.0, 35.0),
+            # Doorway gaps in Divider 4 (x in [1,6], [18,24], [36,42], [54,59])
+            (3.5, 32.5), (3.5, 30.4),
+            (21.0, 32.5), (21.0, 30.4),
+            (39.0, 32.5), (39.0, 30.4),
+            (56.5, 32.5), (56.5, 30.4),
+            # Left & Right vertical bypass corridors around shelf dividers (x=3.5 and x=56.5)
+            (3.5, 27.75), (3.5, 25.5), (3.5, 23.25), (3.5, 21.0),
+            (3.5, 18.75), (3.5, 16.5), (3.5, 14.25), (3.5, 11.5), (3.5, 8.5),
+            (56.5, 27.75), (56.5, 25.5), (56.5, 23.25), (56.5, 21.0),
+            (56.5, 18.75), (56.5, 16.5), (56.5, 14.25), (56.5, 11.5), (56.5, 8.5),
+            # Bottom Delivery & Charging zones
+            (5.0, 6.0), (10.0, 6.0), (15.0, 6.0), (20.0, 6.0), (25.0, 6.0), (30.0, 6.0), (35.0, 6.0),
+            (8.0, 10.0), (16.0, 10.0), (24.0, 10.0), (32.0, 10.0), (40.0, 10.0), (48.0, 10.0),
+            (42.0, 5.5), (46.0, 5.5), (50.0, 5.5), (54.0, 5.5),
         ]
+
+        # Narrow aisle longitudinal waypoints (Aisles A, B, C, D)
+        for ay in (27.75, 23.25, 18.75, 14.25):
+            for ax in (7.5, 12.5, 18.0, 23.5, 29.0, 34.5, 40.0, 48.0, 53.0):
+                anchors.append((ax, ay))
 
         for x, y in anchors:
             if self.map.is_state_valid(x, y, radius, is_aerial, narrow_capable):
                 points.append((x, y))
 
-        # 2. Random rejection sampling to fill space
+        # 2. Seeded uniform rejection sampling to fill configuration space
         attempts = 0
-        max_attempts = self.num_samples * 10
+        max_attempts = self.num_samples * 12
         while len(points) < self.num_samples and attempts < max_attempts:
             attempts += 1
-            x = random.uniform(2.0, self.map.width - 2.0)
-            y = random.uniform(2.0, self.map.height - 2.0)
+            x = rng.uniform(2.0, self.map.width - 2.0)
+            y = rng.uniform(2.0, self.map.height - 2.0)
             if self.map.is_state_valid(x, y, radius, is_aerial, narrow_capable):
                 points.append((x, y))
 
@@ -128,16 +146,16 @@ class PRMPlanner:
         if dist < 1e-4:
             return True
         steps = int(math.ceil(dist / self.step_size))
+        dx = p2[0] - p1[0]
+        dy = p2[1] - p1[1]
         for step in range(1, steps + 1):
             t = step / steps
-            x = p1[0] + t * (p2[0] - p1[0])
-            y = p1[1] + t * (p2[1] - p1[1])
-            if not self.map.is_state_valid(x, y, radius, is_aerial, narrow_capable):
+            if not self.map.is_state_valid(p1[0] + t * dx, p1[1] + t * dy, radius, is_aerial, narrow_capable):
                 return False
         return True
 
     def _build_roadmaps(self) -> None:
-        """Builds all three roadmaps (aerial, ground_narrow, ground_wide) with k-NN edges."""
+        """Builds all three roadmaps (aerial, ground_narrow, ground_wide) with symmetric k-NN edges."""
         configs = [
             ("aerial", True, True, 0.4),
             ("ground_narrow", False, True, 0.6),
@@ -147,21 +165,51 @@ class PRMPlanner:
         for pkey, is_aerial, narrow_capable, radius in configs:
             nodes = self._sample_valid_points(is_aerial, narrow_capable)
             self.nodes[pkey] = nodes
-            adj: Dict[int, List[Tuple[int, float]]] = {i: [] for i in range(len(nodes))}
+            coords = np.array(nodes, dtype=np.float64)
+            self.coords_np[pkey] = coords
+            adj_sets: Dict[int, Dict[int, float]] = {i: {} for i in range(len(nodes))}
 
-            coords = np.array(nodes)
             for i in range(len(nodes)):
                 dists = np.hypot(coords[:, 0] - nodes[i][0], coords[:, 1] - nodes[i][1])
                 neighbor_indices = np.argsort(dists)[1:self.k_neighbors + 1]
 
-                for j in neighbor_indices:
-                    d = dists[j]
+                for j_np in neighbor_indices:
+                    j = int(j_np)
+                    if j in adj_sets[i]:
+                        continue
+                    d = float(dists[j])
                     if d <= self.connection_radius:
                         if self._is_edge_valid(nodes[i], nodes[j], radius, is_aerial, narrow_capable):
-                            adj[i].append((int(j), float(d)))
-                            adj[int(j)].append((i, float(d)))
+                            adj_sets[i][j] = d
+                            adj_sets[j][i] = d
 
-            self.adj[pkey] = adj
+            self.adj[pkey] = {i: list(nbrs.items()) for i, nbrs in adj_sets.items()}
+
+    def _project_to_valid(
+        self,
+        x: float,
+        y: float,
+        radius: float,
+        is_aerial: bool,
+        narrow_capable: bool,
+        pkey: str
+    ) -> Tuple[float, float]:
+        """Snaps slightly out-of-clearance query point to nearest collision-free roadmap/offset point."""
+        if self.map.is_state_valid(x, y, radius, is_aerial, narrow_capable):
+            return x, y
+        # Search small radial ring around (x, y)
+        for r_off in (0.3, 0.6, 1.0, 1.5):
+            for angle_deg in range(0, 360, 45):
+                rad = math.radians(angle_deg)
+                nx = x + r_off * math.cos(rad)
+                ny = y + r_off * math.sin(rad)
+                if self.map.is_state_valid(nx, ny, radius, is_aerial, narrow_capable):
+                    return nx, ny
+        # Fallback to nearest pre-validated roadmap node
+        coords = self.coords_np[pkey]
+        dists = np.hypot(coords[:, 0] - x, coords[:, 1] - y)
+        nearest_idx = int(np.argmin(dists))
+        return self.nodes[pkey][nearest_idx]
 
     def plan_path(
         self,
@@ -173,15 +221,7 @@ class PRMPlanner:
         narrow_capable: bool = False
     ) -> Tuple[List[Tuple[float, float, float]], float]:
         """
-        Plans a continuous SE(2) collision-free smoothed trajectory.
-
-        Workflow:
-        1. Query PathCache. If hit, return immediately.
-        2. Test direct line-of-sight between start and goal.
-        3. Connect start and goal to nearby roadmap vertices.
-        4. Run A* graph search.
-        5. Perform greedy shortcut smoothing.
-        6. Compute SE(2) headings (yaw) and cache result.
+        Plans a continuous SE(2) collision-free smoothed trajectory without mutating or copying roadmaps.
 
         Args:
             start_x: Start world x in meters.
@@ -199,74 +239,121 @@ class PRMPlanner:
         if cached is not None:
             return cached
 
+        if math.hypot(goal_x - start_x, goal_y - start_y) < 1e-3:
+            trivial = [(start_x, start_y, 0.0)]
+            self.path_cache.put(start_x, start_y, goal_x, goal_y, mp_index, narrow_capable, trivial, 0.0)
+            return trivial, 0.0
+
         pkey = self._planner_key(is_aerial, narrow_capable)
         radius = 0.4 if is_aerial else (0.6 if narrow_capable else 0.9)
-        nodes = list(self.nodes[pkey])
-        adj = {k: list(v) for k, v in self.adj[pkey].items()}
 
-        # Connect start and goal to roadmap
-        start_idx = len(nodes)
-        nodes.append((start_x, start_y))
-        adj[start_idx] = []
+        eff_sx, eff_sy = self._project_to_valid(start_x, start_y, radius, is_aerial, narrow_capable, pkey)
+        eff_gx, eff_gy = self._project_to_valid(goal_x, goal_y, radius, is_aerial, narrow_capable, pkey)
 
-        goal_idx = len(nodes)
-        nodes.append((goal_x, goal_y))
-        adj[goal_idx] = []
-
-        # Direct connection check
-        if self._is_edge_valid((start_x, start_y), (goal_x, goal_y), radius, is_aerial, narrow_capable):
-            d = math.hypot(goal_x - start_x, goal_y - start_y)
-            yaw = math.atan2(goal_y - start_y, goal_x - start_x)
-            path = [(start_x, start_y, yaw), (goal_x, goal_y, yaw)]
+        # 1. Direct line-of-sight shortcut check
+        if self._is_edge_valid((eff_sx, eff_sy), (eff_gx, eff_gy), radius, is_aerial, narrow_capable):
+            d = math.hypot(eff_gx - eff_sx, eff_gy - eff_sy)
+            yaw = math.atan2(eff_gy - eff_sy, eff_gx - eff_sx)
+            path = [(eff_sx, eff_sy, yaw), (eff_gx, eff_gy, yaw)]
             self.path_cache.put(start_x, start_y, goal_x, goal_y, mp_index, narrow_capable, path, d)
             return path, d
 
-        # Connect start & goal to nearby nodes
-        coords = np.array(nodes[:-2])
-        for pt_idx, pt in [(start_idx, (start_x, start_y)), (goal_idx, (goal_x, goal_y))]:
-            dists = np.hypot(coords[:, 0] - pt[0], coords[:, 1] - pt[1])
-            candidates = np.argsort(dists)[:self.k_neighbors * 2]
-            for c in candidates:
-                if dists[c] <= self.connection_radius * 1.5:
-                    if self._is_edge_valid(pt, nodes[c], radius, is_aerial, narrow_capable):
-                        d = float(dists[c])
-                        adj[pt_idx].append((int(c), d))
-                        adj[int(c)].append((pt_idx, d))
+        # 2. Connect start and goal locally without copying self.adj[pkey]
+        base_nodes = self.nodes[pkey]
+        base_adj = self.adj[pkey]
+        coords = self.coords_np[pkey]
+        n_base = len(base_nodes)
+        start_idx = n_base
+        goal_idx = n_base + 1
 
-        # A* Search over Roadmap
-        open_set = [(math.hypot(goal_x - start_x, goal_y - start_y), 0.0, start_idx, [start_idx])]
-        visited: Dict[int, float] = {}
+        start_edges: List[Tuple[int, float]] = []
+        goal_inbound: Dict[int, float] = {}
 
-        best_path_nodes: Optional[List[int]] = None
-        best_cost = float('inf')
+        s_dists = np.hypot(coords[:, 0] - eff_sx, coords[:, 1] - eff_sy)
+        for c_np in np.argsort(s_dists)[:self.k_neighbors * 2]:
+            c = int(c_np)
+            if s_dists[c] <= self.connection_radius * 1.8:
+                if self._is_edge_valid((eff_sx, eff_sy), base_nodes[c], radius, is_aerial, narrow_capable):
+                    start_edges.append((c, float(s_dists[c])))
+
+        g_dists = np.hypot(coords[:, 0] - eff_gx, coords[:, 1] - eff_gy)
+        for c_np in np.argsort(g_dists)[:self.k_neighbors * 2]:
+            c = int(c_np)
+            if g_dists[c] <= self.connection_radius * 1.8:
+                if self._is_edge_valid((eff_gx, eff_gy), base_nodes[c], radius, is_aerial, narrow_capable):
+                    goal_inbound[c] = float(g_dists[c])
+
+        # Fallback to nearest node connection if strict radius found no neighbors
+        if not start_edges:
+            nearest_s = int(np.argmin(s_dists))
+            start_edges.append((nearest_s, float(s_dists[nearest_s])))
+        if not goal_inbound:
+            nearest_g = int(np.argmin(g_dists))
+            goal_inbound[nearest_g] = float(g_dists[nearest_g])
+
+        # 3. Fast A* search with parent dictionary (no list concatenation in heap)
+        open_set: List[Tuple[float, float, int]] = [
+            (math.hypot(eff_gx - eff_sx, eff_gy - eff_sy), 0.0, start_idx)
+        ]
+        g_score: Dict[int, float] = {start_idx: 0.0}
+        came_from: Dict[int, int] = {}
+        found_goal = False
 
         while open_set:
-            f, g, u, path_so_far = heapq.heappop(open_set)
-
+            f, g, u = heapq.heappop(open_set)
             if u == goal_idx:
-                best_path_nodes = path_so_far
-                best_cost = g
+                found_goal = True
                 break
-
-            if u in visited and visited[u] <= g:
+            if g > g_score.get(u, float("inf")) + 1e-9:
                 continue
-            visited[u] = g
 
-            for v, cost in adj[u]:
+            if u == start_idx:
+                neighbors = start_edges
+            else:
+                neighbors = base_adj[u]
+
+            for v, cost in neighbors:
                 new_g = g + cost
-                if v not in visited or new_g < visited[v]:
-                    h = math.hypot(goal_x - nodes[v][0], goal_y - nodes[v][1])
-                    heapq.heappush(open_set, (new_g + h, new_g, v, path_so_far + [v]))
+                if new_g < g_score.get(v, float("inf")):
+                    g_score[v] = new_g
+                    came_from[v] = u
+                    vx, vy = base_nodes[v]
+                    h = math.hypot(eff_gx - vx, eff_gy - vy)
+                    heapq.heappush(open_set, (new_g + h, new_g, v))
 
-        if best_path_nodes is None:
-            # Fallback to straight line if roadmap was disconnected
-            d = math.hypot(goal_x - start_x, goal_y - start_y)
-            yaw = math.atan2(goal_y - start_y, goal_x - start_x)
-            fallback_path = [(start_x, start_y, yaw), (goal_x, goal_y, yaw)]
+            # Check direct edge from u to goal_idx
+            if u in goal_inbound:
+                new_g = g + goal_inbound[u]
+                if new_g < g_score.get(goal_idx, float("inf")):
+                    g_score[goal_idx] = new_g
+                    came_from[goal_idx] = u
+                    heapq.heappush(open_set, (new_g, new_g, goal_idx))
+
+        if not found_goal:
+            d = math.hypot(eff_gx - eff_sx, eff_gy - eff_sy) * 1.35
+            yaw = math.atan2(eff_gy - eff_sy, eff_gx - eff_sx)
+            fallback_path = [(eff_sx, eff_sy, yaw), (eff_gx, eff_gy, yaw)]
+            self.path_cache.put(start_x, start_y, goal_x, goal_y, mp_index, narrow_capable, fallback_path, d)
             return fallback_path, d
 
-        # Reconstruct path and smooth/shortcut
-        raw_pts = [nodes[idx] for idx in best_path_nodes]
+        # Reconstruct path
+        idx_chain: List[int] = []
+        curr = goal_idx
+        while curr in came_from:
+            idx_chain.append(curr)
+            curr = came_from[curr]
+        idx_chain.append(start_idx)
+        idx_chain.reverse()
+
+        raw_pts: List[Tuple[float, float]] = []
+        for idx in idx_chain:
+            if idx == start_idx:
+                raw_pts.append((eff_sx, eff_sy))
+            elif idx == goal_idx:
+                raw_pts.append((eff_gx, eff_gy))
+            else:
+                raw_pts.append(base_nodes[idx])
+
         smoothed_pts = self._shortcut_path(raw_pts, radius, is_aerial, narrow_capable)
 
         # Convert to SE(2) (x, y, yaw)
